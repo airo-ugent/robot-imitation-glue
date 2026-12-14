@@ -37,7 +37,7 @@ def to_chw_float_image(image: torch.Tensor) -> torch.Tensor:
 def resize_image(image: torch.Tensor, image_size: int | None) -> torch.Tensor:
     """resize a (B,3,H,W) float image tensor to (image_size, image_size). Used both during training and inference
     to make sure the preprocessing is identical. `image_size` 0 / None keeps the image as it is (its own resolution
-    and aspect ratio, e.g. a 180x320 camera image or a 298x128 spectrogram)."""
+    and aspect ratio, e.g. a 180x320 camera image)."""
     if not image_size or image.shape[-2:] == (image_size, image_size):
         return image
     return nn.functional.interpolate(image, size=(image_size, image_size), mode="bilinear", antialias=True)

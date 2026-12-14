@@ -263,7 +263,7 @@ def _groupnorm_resnet18(pretrained: bool) -> nn.Module:
 
 class SpatialImageEncoder(nn.Module):
     """(B,3,H,W) image in [0,1] -> (B, ceil(H/32) * ceil(W/32), 512) spatial tokens: a resnet18 without its average
-    pool and classifier. Also used for a spectrogram image if no audio encoder is chosen."""
+    pool and classifier."""
 
     TOKEN_DIM = 512
 
@@ -282,7 +282,6 @@ class SpatialImageEncoder(nn.Module):
 
 
 DINOV3_BACKBONE = "facebook/dinov3-vits16-pretrain-lvd1689m"  # gated: accept the DINOv3 License on Hugging Face
-AST_BACKBONE = "MIT/ast-finetuned-audioset-10-10-0.4593"  # the AudioSet AST of the diffusion_audio policy
 
 
 class DinoV3Encoder(nn.Module):
@@ -317,45 +316,6 @@ class DinoV3Encoder(nn.Module):
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
         return self.model(pixel_values=(image - self.mean) / self.std).last_hidden_state
-
-
-class ASTEncoder(nn.Module):
-    """(B, C, time, mel) spectrogram (channel 0 used, e.g. the stored 3-channel [0,1] image) -> (B, 1, 768): the
-    pooled output of an Audio Spectrogram Transformer, as the diffusion_audio policy's audio encoder (normalized
-    (x - mean) / (2 std), AudioSet weights, position embeddings resized to `time_dim`)."""
-
-    TOKEN_DIM = None
-
-    def __init__(self, backbone_config: dict | None, pretrained: bool, time_dim: int | None, norm_mean: float,
-                 norm_std: float, name: str = AST_BACKBONE):  # fmt: skip
-        super().__init__()
-        from transformers import ASTConfig, ASTModel, AutoConfig
-
-        if backbone_config is None and not pretrained:
-            raise ValueError(
-                "an AST encoder is built from a checkpoint's stored config or pretrained (--use-imagenet-pretrained)"
-            )
-        if backbone_config is None:
-            if time_dim is None:
-                raise ValueError("the AST audio encoder needs the spectrogram's time dimension (audio_time_dim)")
-            config = AutoConfig.from_pretrained(name)
-            config.max_length = time_dim
-            backbone_config = config.to_dict()
-        config = ASTConfig(**backbone_config)
-        if pretrained:
-            from lerobot.policies.diffusion_audio.modeling_diffusion_audio import _load_pretrained_ast
-
-            self.model = _load_pretrained_ast(ASTModel, name, config, "embeddings.position_embeddings")
-        else:
-            self.model = ASTModel(config)
-        self.backbone_config = backbone_config
-        self.TOKEN_DIM = config.hidden_size
-        self.norm_mean, self.norm_std = float(norm_mean), float(norm_std)
-
-    def forward(self, spectrogram: torch.Tensor) -> torch.Tensor:
-        x = spectrogram[:, 0] if spectrogram.ndim == 4 else spectrogram
-        x = (x - self.norm_mean) / (2.0 * self.norm_std)
-        return self.model(input_values=x).pooler_output[:, None]
 
 
 def _sinusoidal_positions(n_tokens: int, dim: int, device) -> torch.Tensor:
@@ -421,13 +381,7 @@ class DiTTokenPolicy(FlowMatchingPolicy):
         architecture: str = "tokens",
         time_sampling: str = "uniform",
         vision_encoder: str = "resnet",
-        audio_encoder: str = "resnet",
-        audio_keys: list[str] | None = None,
-        audio_time_dim: int | None = None,
-        audio_norm_mean: float = 0.0,
-        audio_norm_std: float = 1.0,
         vision_backbone_config: dict | None = None,
-        audio_backbone_config: dict | None = None,
         pooling: str = "mean",
         pool_queries: int = 8,
         pool_layers: str = "all",
@@ -440,11 +394,8 @@ class DiTTokenPolicy(FlowMatchingPolicy):
             )
         if ff_dim % hidden_dim:
             raise ValueError(f"ff_dim ({ff_dim}) must be a multiple of hidden_dim ({hidden_dim})")
-        if vision_encoder not in ("resnet", "dinov3") or audio_encoder not in ("resnet", "ast"):
-            raise ValueError(
-                f"vision_encoder resnet|dinov3, audio_encoder resnet|ast: {vision_encoder}, {audio_encoder}"
-            )
-        audio_keys = [key for key in (audio_keys or []) if key in camera_keys]
+        if vision_encoder not in ("resnet", "dinov3"):
+            raise ValueError(f"vision_encoder resnet|dinov3: {vision_encoder}")
         self.time_sampling = time_sampling
         assert len(camera_keys) > 0, "the policy needs at least one camera"
         self.config = {
@@ -460,11 +411,6 @@ class DiTTokenPolicy(FlowMatchingPolicy):
             "dropout": dropout,
             "time_sampling": time_sampling,
             "vision_encoder": vision_encoder,
-            "audio_encoder": audio_encoder,
-            "audio_keys": audio_keys,
-            "audio_time_dim": audio_time_dim,
-            "audio_norm_mean": audio_norm_mean,
-            "audio_norm_std": audio_norm_std,
             "pooling": pooling,
             "pool_queries": pool_queries,
             "pool_layers": pool_layers,
@@ -473,23 +419,18 @@ class DiTTokenPolicy(FlowMatchingPolicy):
         self.action_dim = action_dim
         self.prediction_horizon = prediction_horizon
 
-        # one encoder per input: the vision encoder for cameras, the audio encoder for `audio_keys` (spectrograms)
+        # one encoder per camera
         encoders = []
-        for key in self.camera_keys:
-            if key in audio_keys and audio_encoder == "ast":
-                encoder = ASTEncoder(audio_backbone_config, pretrained_backbone, audio_time_dim, audio_norm_mean,
-                                     audio_norm_std)  # fmt: skip
-                audio_backbone_config = encoder.backbone_config
-            elif key not in audio_keys and vision_encoder == "dinov3":
+        for _ in self.camera_keys:
+            if vision_encoder == "dinov3":
                 encoder = DinoV3Encoder(vision_backbone_config, pretrained_backbone)
                 vision_backbone_config = encoder.backbone_config
             else:
                 encoder = SpatialImageEncoder(pretrained_backbone)
             encoders.append(encoder)
         self.encoders = nn.ModuleList(encoders)
-        # the backbone architectures, so a saved policy is rebuilt without the Hugging Face Hub
+        # the backbone architecture, so a saved policy is rebuilt without the Hugging Face Hub
         self.config["vision_backbone_config"] = vision_backbone_config
-        self.config["audio_backbone_config"] = audio_backbone_config
         self.image_proj = nn.ModuleList(
             [nn.Identity() if e.TOKEN_DIM == hidden_dim else nn.Linear(e.TOKEN_DIM, hidden_dim) for e in encoders]
         )

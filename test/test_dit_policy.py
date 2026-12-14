@@ -276,7 +276,7 @@ def test_relative_dit_with_a_rot6d_reference_key(tmp_path, monkeypatch):
     np.testing.assert_allclose(agent._predict_chunk(observation), absolute, atol=1e-5)
 
 
-def _token_policy(camera_keys=("wrist", "audio"), **kwargs):
+def _token_policy(camera_keys=("wrist", "scene"), **kwargs):
     from robot_imitation_glue.baseline.dit_policy import make_dit_policy
 
     return make_dit_policy(
@@ -286,8 +286,8 @@ def _token_policy(camera_keys=("wrist", "audio"), **kwargs):
 
 
 def _token_batch(batch_size=2):
-    # a 16:9 camera and a spectrogram-shaped input: images of different sizes, each at its own resolution
-    images = {"wrist": torch.rand(batch_size, 3, 90, 160), "audio": torch.rand(batch_size, 3, 149, 64)}
+    # a 16:9 camera and a portrait camera: images of different sizes, each at its own resolution
+    images = {"wrist": torch.rand(batch_size, 3, 90, 160), "scene": torch.rand(batch_size, 3, 149, 64)}
     return images, torch.randn(batch_size, PROPRIO_DIM), torch.randn(batch_size, HORIZON, ACTION_DIM)
 
 
@@ -345,38 +345,32 @@ def test_native_resolution_keeps_the_aspect_ratio():
 
 def _tiny_backbones():
     pytest.importorskip("transformers")
-    from transformers import ASTConfig, DINOv3ViTConfig
+    from transformers import DINOv3ViTConfig
 
-    dino = DINOv3ViTConfig(hidden_size=32, num_hidden_layers=1, num_attention_heads=2, intermediate_size=64,
+    return DINOv3ViTConfig(hidden_size=32, num_hidden_layers=1, num_attention_heads=2, intermediate_size=64,
                            patch_size=16, num_register_tokens=2).to_dict()  # fmt: skip
-    ast = ASTConfig(hidden_size=32, num_hidden_layers=1, num_attention_heads=2, intermediate_size=64, max_length=60,
-                    num_mel_bins=128).to_dict()  # fmt: skip
-    return dino, ast
 
 
 def _modern_policy(**kwargs):
     from robot_imitation_glue.baseline.dit_policy import make_dit_policy
 
-    dino, ast = _tiny_backbones()
     return make_dit_policy(
-        architecture="tokens", camera_keys=["wrist", "audio"], proprio_dim=PROPRIO_DIM, action_dim=ACTION_DIM,
+        architecture="tokens", camera_keys=["wrist", "scene"], proprio_dim=PROPRIO_DIM, action_dim=ACTION_DIM,
         prediction_horizon=HORIZON, hidden_dim=32, n_layers=2, n_heads=2, ff_dim=64, dropout=0.0,
-        vision_encoder="dinov3", audio_encoder="ast", audio_keys=["audio"], audio_time_dim=60, audio_norm_mean=0.6,
-        audio_norm_std=0.06, vision_backbone_config=dino, audio_backbone_config=ast, time_sampling="logit_normal",
-        **kwargs,
+        vision_encoder="dinov3", vision_backbone_config=_tiny_backbones(), time_sampling="logit_normal", **kwargs,
     )  # fmt: skip
 
 
-def test_dinov3_and_ast_encoders_give_tokens_and_reload_without_the_hub(tmp_path):
-    from robot_imitation_glue.baseline.dit_policy import ASTEncoder, DinoV3Encoder, make_dit_policy
+def test_dinov3_encoders_give_tokens_and_reload_without_the_hub(tmp_path):
+    from robot_imitation_glue.baseline.dit_policy import DinoV3Encoder, make_dit_policy
 
     policy = _modern_policy()
-    assert isinstance(policy.encoders[0], DinoV3Encoder) and isinstance(policy.encoders[1], ASTEncoder)
+    assert all(isinstance(encoder, DinoV3Encoder) for encoder in policy.encoders)
     wrist = torch.rand(2, 3, 162, 288)
     # CLS + 2 registers + (162 // 16) x (288 // 16) patches, at the backbone's width
     assert policy.encoders[0](wrist).shape == (2, 1 + 2 + 10 * 18, 32)
-    images = {"wrist": wrist, "audio": torch.rand(2, 3, 60, 128)}  # the raw spectrogram: all 128 mel bins
-    assert policy.encoders[1](images["audio"]).shape == (2, 1, 32)
+    images = {"wrist": wrist, "scene": torch.rand(2, 3, 64, 128)}  # each camera at its own resolution
+    assert policy.encoders[1](images["scene"]).shape == (2, 1 + 2 + 4 * 8, 32)
     proprio, actions = torch.randn(2, PROPRIO_DIM), torch.randn(2, HORIZON, ACTION_DIM)
     loss = policy.compute_loss(images, proprio, actions)
     loss.backward()
@@ -420,25 +414,11 @@ def test_ema_follows_the_weights_with_a_warmup():
     torch.testing.assert_close(ema.model.weight, torch.ones_like(first), atol=1e-6, rtol=0)  # converged to the weights
 
 
-def test_agent_passes_the_spectrogram_raw_to_ast(tmp_path):
-    policy = _modern_policy()
-    save_checkpoint(tmp_path / "p.ckpt", policy, Normalizer(torch.zeros(PROPRIO_DIM), torch.ones(PROPRIO_DIM)),
-                    Normalizer(torch.zeros(ACTION_DIM), torch.ones(ACTION_DIM)), 0, 0.9)  # fmt: skip
-    agent = DiTAgent(tmp_path / "p.ckpt", camera_key_mapping={"wrist": "wrist", "audio": "audio"}, state_key="state")
-    assert agent._preprocess("audio", np.random.rand(60, 128, 3).astype(np.float32)).shape == (1, 3, 60, 128)
-    assert agent._preprocess("wrist", np.zeros((180, 320, 3), np.uint8)).shape == (1, 3, 162, 288)
-    observation = {"wrist": np.zeros((180, 320, 3), np.uint8), "audio": np.random.rand(60, 128, 3).astype(np.float32),
-                   "state": np.zeros(PROPRIO_DIM, np.float32)}  # fmt: skip
-    assert agent.get_action(observation).shape == (ACTION_DIM,)
-
-
 def test_new_encoders_refuse_random_weights_and_bad_widths():
-    from robot_imitation_glue.baseline.dit_policy import ASTEncoder, DinoV3Encoder
+    from robot_imitation_glue.baseline.dit_policy import DinoV3Encoder
 
     with pytest.raises(ValueError, match="DINOv3"):
         DinoV3Encoder(None, pretrained=False)
-    with pytest.raises(ValueError, match="AST"):
-        ASTEncoder(None, False, 298, 0.0, 1.0)
     with pytest.raises(ValueError, match="multiple"):
         from robot_imitation_glue.baseline.dit_policy import make_dit_policy
 
@@ -446,27 +426,26 @@ def test_new_encoders_refuse_random_weights_and_bad_widths():
                         n_layers=1, n_heads=2, ff_dim=40)  # fmt: skip
 
 
-def test_image_transforms_augment_the_cameras_not_the_spectrogram():
+def test_image_transforms_augment_the_cameras():
     pytest.importorskip("lerobot")
     from robot_imitation_glue.baseline.train_dit import DiTDataset, make_image_transforms
 
-    camera, spectrogram = torch.rand(3, 16, 16), torch.rand(3, 16, 16)
+    camera = torch.rand(3, 16, 16)
 
     class FakeLeRobotDataset:
-        features = {"cam": None, "audio": None, "observation.state": None, "action": None}
+        features = {"cam": None, "observation.state": None, "action": None}
 
         def __getitem__(self, idx):
             return {
                 "cam": camera.clone(),
-                "audio": spectrogram.clone(),
                 "observation.state": torch.zeros(4),
                 "action": torch.zeros(HORIZON, 3),
                 "action_is_pad": torch.zeros(HORIZON, dtype=torch.bool),
             }
 
     def images(transforms):
-        dataset = DiTDataset(FakeLeRobotDataset(), ["cam", "audio"], "observation.state", "action", 0, HORIZON,
-                             image_transforms=transforms, transform_keys=("cam",))  # fmt: skip
+        dataset = DiTDataset(FakeLeRobotDataset(), ["cam"], "observation.state", "action", 0, HORIZON,
+                             image_transforms=transforms)  # fmt: skip
         return dataset[0][0]
 
     torch.manual_seed(0)
@@ -476,7 +455,6 @@ def test_image_transforms_augment_the_cameras_not_the_spectrogram():
     assert all(a["cam"].shape == camera.shape for a in augmented)
     assert all(0.0 <= a["cam"].min() and a["cam"].max() <= 1.0 for a in augmented)
     assert any(not torch.allclose(a["cam"], camera) for a in augmented)  # colours change
-    assert all(torch.equal(a["audio"], spectrogram) for a in augmented)  # the spectrogram never
 
 
 @pytest.mark.parametrize("pool_layers", ["all", "last"])
@@ -531,8 +509,8 @@ def test_attention_pooling_starts_near_uniform_and_reports_its_maps():
     policy = _token_policy(pooling="attention", pool_queries=4).eval()
     images, proprio, _ = _token_batch()
     maps, layout = policy.attention_maps(images, proprio)
-    # wrist 3x5 resnet tokens, audio ceil(149/32) x ceil(64/32) = 5x2, then the proprio token
-    assert layout == [("wrist", 0, 15), ("audio", 15, 25), ("proprio", 25, 26)]
+    # wrist 3x5 resnet tokens, scene ceil(149/32) x ceil(64/32) = 5x2, then the proprio token
+    assert layout == [("wrist", 0, 15), ("scene", 15, 25), ("proprio", 25, 26)]
     assert len(maps) == 2 and maps[0].shape == (2, 2, 4, 26)  # (B, heads, queries, tokens)
     torch.testing.assert_close(maps[0].sum(-1), torch.ones(2, 2, 4))
     assert (maps[0] * 26 - 1).abs().max() < 0.2  # ~uniform at init: every weight within 20 % of 1/N

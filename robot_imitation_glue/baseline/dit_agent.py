@@ -11,7 +11,7 @@ from loguru import logger
 from robot_imitation_glue.base import BaseAgent
 from robot_imitation_glue.baseline.agent import preprocess_image
 from robot_imitation_glue.baseline.dit_policy import make_dit_policy
-from robot_imitation_glue.baseline.policy import load_checkpoint, to_chw_float_image
+from robot_imitation_glue.baseline.policy import load_checkpoint
 
 
 class DiTAgent(BaseAgent):
@@ -67,10 +67,7 @@ class DiTAgent(BaseAgent):
         self.reset()
 
     def _preprocess(self, policy_key, image):
-        """as training: crop + resize, except the spectrograms of an audio encoder (AST), which go in as they are."""
-        config = self.policy.config
-        if config.get("audio_encoder") == "ast" and policy_key in config.get("audio_keys", []):
-            return to_chw_float_image(torch.as_tensor(np.ascontiguousarray(image))).unsqueeze(0)
+        """as training: center crop + resize."""
         return preprocess_image(image, self.image_size, self.crop_ratio)
 
     def reset(self) -> None:

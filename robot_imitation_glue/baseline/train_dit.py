@@ -16,8 +16,7 @@ The dataset keeps absolute EEF targets [xyz, rot6d, ...] (prepare_dataset --acti
 re-expressed in the frame of the observed pose before normalisation. That pose is `--reference-key` as [xyz, rot6d]
 (e.g. observation.eef_pose of prepare_dataset --state relative_eef, not a policy input), or without it the
 [xyz, extrinsic xyz euler] start of the state; and `DiTAgent` converts the predictions back to absolute targets with the pose they were predicted
-from. Any image key can be an input, e.g. the spectrogram `observation.audio.spectogram_values` (encoded like a
-camera image).
+from.
 
 `--architecture`: "pooled" (the small DiT: one pooled feature vector per camera) or "tokens" (closer to DiT-Block
 Policy: spatial resnet tokens, a transformer encoder, per-layer adaLN conditioning; see dit_policy.py). Its size
@@ -27,12 +26,10 @@ its 3e-4, see ARCHITECTURE_DEFAULTS).
 `--image-size 0` keeps every image at its own resolution and aspect ratio (only the random crop of `--crop-ratio`);
 the default (128) resizes every image to that square, as the BC baseline.
 Modern options (all off by default): `--vision-encoder dinov3` (tokens: a DINOv3 ViT-S/16 per camera, gated weights:
-accept the DINOv3 License on Hugging Face) and `--audio-encoder ast` (tokens: the AudioSet AST on the raw
-spectrogram, normalized with the dataset's audio_stats.json), both fine-tuned at `--encoder-lr-scale` x the learning
-rate; `--ema` (the saved policy is an exponential moving average of the weights), `--time-sampling logit_normal`,
+accept the DINOv3 License on Hugging Face), fine-tuned at `--encoder-lr-scale` x the learning rate; `--ema` (the saved policy is an exponential moving average of the weights), `--time-sampling logit_normal`,
 `--bf16`, `--pooling attention` (tokens: learned-query attention pooling of the encoder layers instead of their
-token mean, `--pool-queries`, `--pool-layers all|last`), `--image-transforms` (the colour augmentation of the lerobot Diffusion Policy configs on the cameras, not on
-the spectrogram; see IMAGE_TRANSFORMS).
+token mean, `--pool-queries`, `--pool-layers all|last`), `--image-transforms` (the colour augmentation of the lerobot Diffusion Policy configs on the cameras;
+see IMAGE_TRANSFORMS).
 `--steps` trains for that many optimizer steps instead of `--epochs`, with a checkpoint every `--save-every-steps`
 (policy_step<N>.ckpt) and the last one as policy.ckpt.
 """
@@ -41,7 +38,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 import math
 from pathlib import Path
 
@@ -49,7 +45,7 @@ import torch
 from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
 from tqdm import tqdm
 
-from robot_imitation_glue.baseline.dit_policy import TIME_SAMPLINGS, ASTEncoder, DinoV3Encoder, make_dit_policy
+from robot_imitation_glue.baseline.dit_policy import TIME_SAMPLINGS, DinoV3Encoder, make_dit_policy
 from robot_imitation_glue.baseline.policy import (
     PROPRIO_CONSTANT_STD,
     Normalizer,
@@ -106,16 +102,11 @@ class DiTDataset(BCDataset):
         crop_ratio=1.0,
         relative_actions: bool = False,
         reference_key: str | None = None,
-        raw_keys: tuple[str, ...] = (),
         image_transforms=None,
-        transform_keys: tuple[str, ...] = (),
     ):
         super().__init__(lerobot_dataset, image_keys, state_key, action_key, image_size, crop_ratio)
-        # images passed as they are, without crop or resize (spectrograms for an audio encoder: AST needs all mel bins)
-        self.raw_keys = set(raw_keys)
-        # augmentation (make_image_transforms) of `transform_keys` only: the cameras, not the spectrograms
+        # colour augmentation of every camera (make_image_transforms), None for none
         self.image_transforms = image_transforms
-        self.transform_keys = set(transform_keys)
         self.prediction_horizon = prediction_horizon
         self.relative_actions = relative_actions
         self.reference_key = reference_key
@@ -123,17 +114,15 @@ class DiTDataset(BCDataset):
             raise ValueError(f"reference key '{reference_key}' not found in the dataset")
 
     def preprocess_images(self, sample: dict) -> dict[str, torch.Tensor]:
-        """as BCDataset (random crop, resize), except `raw_keys`, which are only converted to CHW float; with
-        image_transforms, `transform_keys` are colour-augmented first (as lerobot does, before the policy's crop)."""
+        """as BCDataset (random crop, resize); with image_transforms, every camera is colour-augmented first (as
+        lerobot does, before the policy's crop)."""
         images = {}
         for key in self.image_keys:
             image = to_chw_float_image(sample[key])
-            if self.image_transforms is not None and key in self.transform_keys:
+            if self.image_transforms is not None:
                 image = self.image_transforms(image).clamp(0.0, 1.0)
-            if key not in self.raw_keys:
-                image = crop_image(image, self.crop_ratio, random_crop=True)
-                image = resize_image(image.unsqueeze(0), self.image_size).squeeze(0)
-            images[key] = image
+            image = crop_image(image, self.crop_ratio, random_crop=True)
+            images[key] = resize_image(image.unsqueeze(0), self.image_size).squeeze(0)
         return images
 
     def __getitem__(self, idx: int):
@@ -176,9 +165,7 @@ def make_dataset(args, root=None) -> DiTDataset:
         args.crop_ratio,
         args.relative_actions,
         args.reference_key,
-        raw_keys=tuple(args.audio_keys) if args.audio_encoder == "ast" else (),
         image_transforms=make_image_transforms() if args.image_transforms else None,
-        transform_keys=tuple(key for key in args.image_keys if key not in args.audio_keys),
     )
 
 
@@ -276,19 +263,10 @@ def train(args) -> None:  # noqa: C901
     if args.architecture == "tokens":
         sizes.update(ff_dim=args.ff_dim, dropout=args.dropout, vision_encoder=args.vision_encoder)
         sizes.update(pooling=args.pooling, pool_queries=args.pool_queries, pool_layers=args.pool_layers)
-        sizes.update(audio_encoder=args.audio_encoder, audio_keys=args.audio_keys)
-        if args.audio_encoder == "ast":
-            # the spectrogram's time dimension (AST position embeddings) and the dataset's audio statistics
-            stats = json.loads((Path(args.dataset_root) / "audio_stats.json").read_text())
-            audio_key = next(key for key in args.image_keys if key in args.audio_keys)
-            sizes.update(audio_time_dim=int(dataset[0][0][audio_key].shape[-2]), audio_norm_mean=stats["audio_norm_mean"],
-                         audio_norm_std=stats["audio_norm_std"])  # fmt: skip
-        if (args.vision_encoder == "dinov3" or args.audio_encoder == "ast") and not args.use_imagenet_pretrained:
-            raise ValueError(
-                "--vision-encoder dinov3 / --audio-encoder ast need --use-imagenet-pretrained (their weights)"
-            )
-    elif args.vision_encoder != "resnet" or args.audio_encoder != "resnet" or args.pooling != "mean":
-        raise ValueError("--vision-encoder / --audio-encoder / --pooling need --architecture tokens")
+        if args.vision_encoder == "dinov3" and not args.use_imagenet_pretrained:
+            raise ValueError("--vision-encoder dinov3 needs --use-imagenet-pretrained (its weights)")
+    elif args.vision_encoder != "resnet" or args.pooling != "mean":
+        raise ValueError("--vision-encoder / --pooling need --architecture tokens")
     policy = make_dit_policy(
         architecture=args.architecture,
         camera_keys=args.image_keys,
@@ -303,8 +281,8 @@ def train(args) -> None:  # noqa: C901
     total_steps = args.steps or args.epochs * len(dataloader)
     epochs = math.ceil(total_steps / len(dataloader))
     print(f"{total_steps} steps = {total_steps / len(dataloader):.1f} epochs of {len(dataloader)} batches")
-    # pretrained transformer encoders (DINOv3, AST) are fine-tuned at --encoder-lr-scale x the learning rate
-    slow = {id(p) for e in policy.encoders if isinstance(e, (DinoV3Encoder, ASTEncoder)) for p in e.parameters()}
+    # pretrained DINOv3 encoders are fine-tuned at --encoder-lr-scale x the learning rate
+    slow = {id(p) for e in policy.encoders if isinstance(e, DinoV3Encoder) for p in e.parameters()}
     groups = [
         {"params": [p for p in policy.parameters() if id(p) not in slow], "lr": args.learning_rate},
         {
@@ -399,7 +377,7 @@ def train(args) -> None:  # noqa: C901
 
 # per --architecture: the small pooled DiT's values, and DiT-Block Policy's (dit-policy experiments/agent/diffusion.yaml,
 # finetune.yaml) for the tokens DiT, except its learning rate: DiT-Block Policy's 3e-4 was tuned for a ResNet18 encoder
-# at batch 150; with the DINOv3/AST encoders, batch 64 and 50 % sim data it diverged (grad norm 1e10 at step ~7.8k,
+# at batch 150; with pretrained transformer encoders, batch 64 and 50 % sim data it diverged (grad norm 1e10 at step ~7.8k,
 # twice), while 1e-4 (as lerobot's diffusion policy and pusht-slim) trained cleanly (2026-11)
 ARCHITECTURE_DEFAULTS = {
     "pooled": dict(hidden_dim=256, n_layers=4, n_heads=4, learning_rate=1e-4, warmup_steps=500),
@@ -444,7 +422,7 @@ def parse_args():
         "--image-transforms",
         action="store_true",
         help="colour augmentation of the cameras as the lerobot Diffusion Policy configs (IMAGE_TRANSFORMS: brightness, "
-        "contrast, saturation, hue, sharpness; up to 3 per frame); not the --audio-keys",
+        "contrast, saturation, hue, sharpness; up to 3 per frame)",
     )
     parser.add_argument("--prediction-horizon", type=int, default=16, help="Number of future actions to predict")
     parser.add_argument("--architecture", choices=["pooled", "tokens"], default="pooled")
@@ -452,11 +430,7 @@ def parse_args():
     parser.add_argument("--n-layers", type=int, default=None, help="default: pooled 4, tokens 6")
     parser.add_argument("--n-heads", type=int, default=None, help="default: pooled 4, tokens 8")
     parser.add_argument("--vision-encoder", choices=["resnet", "dinov3"], default="resnet", help="tokens: cameras")
-    parser.add_argument("--audio-encoder", choices=["resnet", "ast"], default="resnet", help="tokens: --audio-keys")
-    parser.add_argument(
-        "--audio-keys", nargs="*", default=["observation.audio.spectogram_values"], help="image keys that are audio"
-    )
-    parser.add_argument("--encoder-lr-scale", type=float, default=0.1, help="lr factor of DINOv3 / AST")
+    parser.add_argument("--encoder-lr-scale", type=float, default=0.1, help="lr factor of DINOv3")
     parser.add_argument("--time-sampling", choices=list(TIME_SAMPLINGS), default="uniform", help="flow time t")
     parser.add_argument("--ema", action="store_true", help="evaluate (save) an EMA of the weights")
     parser.add_argument("--ema-max-decay", type=float, default=0.9999)
@@ -488,7 +462,7 @@ def parse_args():
     parser.add_argument(
         "--use-imagenet-pretrained",
         action="store_true",
-        help="pretrained encoder weights: resnet18 ImageNet, DINOv3 LVD-1689M, AST AudioSet (needed for dinov3 / ast)",
+        help="pretrained encoder weights: resnet18 ImageNet, DINOv3 LVD-1689M (needed for dinov3)",
     )
     parser.add_argument(
         "--relative-actions", action="store_true", help="UMI-style relative actions (absolute EEF targets in the data)"
