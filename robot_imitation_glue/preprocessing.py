@@ -169,6 +169,32 @@ def euler_state_to_se3(state) -> np.ndarray:
     return pose
 
 
+def euler_state_to_rot6d_pose(state) -> np.ndarray:
+    """[x, y, z, r1(3), r2(3)] (9,) of a station state [x,y,z, rx,ry,rz, ...]: the position and the first two columns
+    of the rotation matrix (the 6D rotation of the EEF actions), so no Euler angles (no wrap-around at +-pi)."""
+    pose = euler_state_to_se3(np.asarray(state, dtype=np.float64))
+    return np.concatenate([pose[:3, 3], pose[:3, 0], pose[:3, 1]]).astype(np.float32)
+
+
+def rot6d_pose_to_se3(pose) -> np.ndarray:
+    """4x4 pose of an [x, y, z, r1(3), r2(3)] pose (Gram-Schmidt, as lerobot's rotation_6d_to_matrix)."""
+    pose = np.asarray(pose, dtype=np.float64)
+    x = pose[3:6] / np.linalg.norm(pose[3:6])
+    y = pose[6:9] - np.dot(x, pose[6:9]) * x
+    y /= np.linalg.norm(y)
+    se3 = np.eye(4)
+    se3[:3, :3] = np.stack([x, y, np.cross(x, y)], axis=1)
+    se3[:3, 3] = pose[:3]
+    return se3
+
+
+def relative_rot6d_pose(pose, reference_pose) -> np.ndarray:
+    """`pose` [xyz, rot6d] expressed in the frame of `reference_pose` [xyz, rot6d]: UMI's relative proprioception
+    (e.g. the previous EEF pose seen from the current one; the identity [0,0,0, 1,0,0, 0,1,0] if they are equal)."""
+    relative = np.linalg.inv(rot6d_pose_to_se3(reference_pose)) @ rot6d_pose_to_se3(pose)
+    return np.concatenate([relative[:3, 3], relative[:3, 0], relative[:3, 1]]).astype(np.float32)
+
+
 def repeated_targets(targets, tolerance: float = 1e-6) -> np.ndarray:
     """(N,) mask of the steps of one episode whose absolute target equals the one of the previous step.
 
