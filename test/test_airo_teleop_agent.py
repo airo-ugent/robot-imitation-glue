@@ -3,6 +3,9 @@
 These use fake, duck-typed teleop agents, so airo-teleop does not have to be installed.
 """
 
+import threading
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -222,3 +225,43 @@ def test_phone_agent_reset_restarts_from_the_measured_pose(monkeypatch):
     np.testing.assert_allclose(agent.get_action()[:3], teleop_target)
     agent.reset()
     np.testing.assert_allclose(agent.get_action()[:3], [0.1, 0.25, -0.05])
+
+
+def test_phone_agent_reset_while_move_is_held(monkeypatch):
+    """holding "move" across a policy rollout must not add the phone motion during the rollout to the next target."""
+    phone_module = pytest.importorskip("airo_teleop_agents.phone_teleop_agents")
+    device_module = pytest.importorskip("airo_teleop_devices.phone_teleop_device")
+    driver_module = pytest.importorskip("airo_teleop_phone.teleop_phone")
+    from robot_imitation_glue.agents.airo_teleop_agent import PhoneAgent
+
+    # the real Android driver, without its web server
+    driver = driver_module.AndroidPhone.__new__(driver_module.AndroidPhone)
+    driver.config = SimpleNamespace(camera_offset=np.zeros(3))
+    driver._teleop = object()  # "connected"
+    driver._lock = threading.Lock()
+    driver._calib_pos = np.zeros(3)
+    driver._calib_rot_inv = driver_module.Rotation.from_matrix(np.eye(3)).inv()
+    phone = driver_module.Phone.__new__(driver_module.Phone)
+    phone._impl = driver
+    device = device_module.PhoneTeleopDevice.__new__(device_module.PhoneTeleopDevice)
+    device._phone = phone
+
+    def move_phone(x):
+        pose = np.eye(4)
+        pose[0, 3] = x
+        driver._callback(pose, {"move": True})
+
+    robot = SimpleNamespace(get_tcp_pose=lambda: np.eye(4))
+    monkeypatch.setattr(phone_module, "PhoneTeleopDevice", lambda **kwargs: device)
+    agent = PhoneAgent(phone_module.Phone4PositionManipulator(robot, None, enable_settle_time_s=0.0))
+
+    move_phone(0.0)
+    agent.get_action()
+    move_phone(0.5)  # during the rollout, "move" stays pressed
+    agent.reset()
+    for _ in range(3):
+        np.testing.assert_allclose(agent.get_action()[:3], 0, atol=1e-9)
+
+    # and the phone still works from there
+    move_phone(0.52)
+    assert np.linalg.norm(agent.get_action()[:3]) == pytest.approx(0.01)

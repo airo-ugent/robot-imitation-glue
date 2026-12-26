@@ -21,6 +21,9 @@ from cyclonedds.domain import DomainParticipant
 from cyclonedds.idl import IdlStruct
 from loguru import logger
 
+# a frame older than this means that the publisher died or hangs. The shared memory then keeps the last frame.
+MAX_FRAME_AGE_S = 1.0
+
 
 @dataclass
 class ResolutionIdl(IdlStruct):
@@ -102,6 +105,7 @@ class RGBCameraSubscriber(RGBCamera):
             time.sleep(1)
         self._resolution = (resolution.width, resolution.height)
         self._fps = resolution.fps
+        self._rgb_topic = rgb_topic
         self._reader_rgb = SMReader(
             self._cyclone_dp, rgb_topic, RGBFrame.with_resolution(resolution.width, resolution.height)
         )
@@ -129,12 +133,16 @@ class RGBCameraSubscriber(RGBCamera):
         return self._timestamp
 
     def grab_images(self) -> None:
+        """read the latest frame, raises if it is older than MAX_FRAME_AGE_S: a policy must not act on a frozen image."""
         frame = self._reader_rgb()
-        if frame is not None:
-            self._rgb = frame.rgb  # Already copied in the SMReader.
-            self._intrinsics_matrix = frame.intrinsics
-
-            self._timestamp = frame.timestamp[0].item()
+        timestamp = frame.timestamp[0].item()
+        age = time.time() - timestamp
+        if age > MAX_FRAME_AGE_S:
+            raise RuntimeError(f"No new frame on {self._rgb_topic} for {age:.1f} s, did the camera process stop?")
+        # copied, because the SMReader returns views of the shared memory, which the publisher overwrites
+        self._rgb = frame.rgb.copy()
+        self._intrinsics_matrix = frame.intrinsics.copy()
+        self._timestamp = timestamp
 
 
 class CameraFactory:

@@ -70,18 +70,23 @@ class UR5eStation(ManipulatorStation):
         return wrist_image_resized, scene_image_resized
 
     def is_safe_pose(self, robot_pose_se3):
+        # z is checked before clipping, which could lift the target above zero. It is not checked again afterwards, so
+        # that a robot that is slightly below zero can still move up to a target that is far away.
+        if not self._is_above_zero(robot_pose_se3):
+            return False
+        self._clip_translation(robot_pose_se3, self.MAX_TRANSLATION)
+        return self._is_reachable_and_upright(robot_pose_se3)
+
+    def is_safe_approach_pose(self, robot_pose_se3):
+        return self._is_above_zero(robot_pose_se3) and self._is_reachable_and_upright(robot_pose_se3)
+
+    def _is_above_zero(self, robot_pose_se3):
         if robot_pose_se3[2, 3] < 0.0:
             logger.warning("Z coordinate is below zero, not executing action.")
             return False
+        return True
 
-        # clip the translation of targets that are too far from the current pose
-        current_position = self.robot.get_tcp_pose()[:3, 3]
-        translation = robot_pose_se3[:3, 3] - current_position
-        if np.linalg.norm(translation) > self.MAX_TRANSLATION:
-            logger.warning("TCP pose is too far from current pose, clipping translation.")
-            direction = translation / np.linalg.norm(translation)
-            robot_pose_se3[:3, 3] = current_position + 0.5 * self.MAX_TRANSLATION * direction
-
+    def _is_reachable_and_upright(self, robot_pose_se3):
         if not self.robot.is_tcp_pose_reachable(robot_pose_se3):
             logger.warning("TCP pose is not reachable, not executing action.")
             return False

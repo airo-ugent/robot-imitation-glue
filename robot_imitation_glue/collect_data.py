@@ -192,6 +192,8 @@ def collect_data(  # noqa: C901
         # absolute joint teleop devices (gello) are not integrated from the robot state, so the first command
         # would make the robot jump to the device's configuration: approach it slowly first.
         approach_teleop_joint_configuration(env, teleop_agent, teleop_to_joints_converter, confirm_joint_approach)
+        # the Enter that confirmed the approach must not start recording
+        event.start_recording = False
 
     target_pose = env.get_robot_pose_se3()
     target_gripper_state = env.get_gripper_opening()

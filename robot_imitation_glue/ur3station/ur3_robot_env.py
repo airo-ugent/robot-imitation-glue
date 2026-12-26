@@ -31,6 +31,8 @@ class CameraFactory:
 
 
 class UR3eStation(ManipulatorStation):
+    MAX_TRANSLATION = 0.15
+
     def __init__(self):
         logger.info("connecting to gripper.")
         gripper = Robotiq2F85(ROBOT_IP)
@@ -44,6 +46,16 @@ class UR3eStation(ManipulatorStation):
         wrist_image_resized = cv2.resize(wrist_image, (224, 224))
         scene_image_resized = None if scene_image is None else cv2.resize(scene_image[:, 200:], (224, 224))
         return wrist_image_resized, scene_image_resized
+
+    def is_safe_pose(self, robot_pose_se3):
+        self._clip_translation(robot_pose_se3, self.MAX_TRANSLATION)
+        return self.is_safe_approach_pose(robot_pose_se3)
+
+    def is_safe_approach_pose(self, robot_pose_se3):
+        if not self.robot.is_tcp_pose_reachable(robot_pose_se3):
+            logger.warning("TCP pose is not reachable, not executing action.")
+            return False
+        return True
 
     def servo_gripper(self, width):
         # `move` sleeps 10 ms per call and returns an awaitable, too slow for every control step

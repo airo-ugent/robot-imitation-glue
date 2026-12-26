@@ -43,44 +43,48 @@ def main():
 
     # connects to the robot, the cameras and the teleop device: only run this at the station.
     env = UR3eStation()
-    if args.teleop == "phone":
-        # airo-teleop's own PhoneConfig, not lerobot's: its Phone compares against airo_teleop_phone.PhoneOS
-        from airo_teleop_phone.config_phone import PhoneConfig, PhoneOS
+    agent = None
+    # the camera processes keep this script alive until they are closed, also after an error
+    try:
+        if args.teleop == "phone":
+            # airo-teleop's own PhoneConfig, not lerobot's: its Phone compares against airo_teleop_phone.PhoneOS
+            from airo_teleop_phone.config_phone import PhoneConfig, PhoneOS
 
-        agent = make_phone_agent(
-            env, PhoneConfig(phone_os=PhoneOS(args.phone_os)), phone_forward_axis=args.phone_forward_axis
+            agent = make_phone_agent(
+                env, PhoneConfig(phone_os=PhoneOS(args.phone_os)), phone_forward_axis=args.phone_forward_axis
+            )
+            # the phone returns absolute TCP poses (and gripper widths, hold A / B to close / open)
+            teleop_to_pose_converter = airo_teleop_se3_action_to_pose
+        else:
+            agent = make_spacemouse_agent(env)
+            # the SpaceMouse returns base-aligned deltas
+            teleop_to_pose_converter = delta_action_to_abs_se3_converter
+
+        if not os.path.exists("datasets"):
+            os.makedirs("datasets")
+        dataset_recorder = LeRobotDatasetRecorder(
+            # with the absolute targets collect_data records next to the actions
+            example_obs_dict=example_recording_observation(env, agent),
+            example_action=np.zeros((7,), dtype=np.float32),
+            root_dataset_dir=Path(f"datasets/{args.dataset_name}"),
+            dataset_name=args.dataset_name,
+            fps=10,
+            use_videos=True,
         )
-        # the phone returns absolute TCP poses (and gripper widths, hold A / B to close / open)
-        teleop_to_pose_converter = airo_teleop_se3_action_to_pose
-    else:
-        agent = make_spacemouse_agent(env)
-        # the SpaceMouse returns base-aligned deltas
-        teleop_to_pose_converter = delta_action_to_abs_se3_converter
 
-    if not os.path.exists("datasets"):
-        os.makedirs("datasets")
-    dataset_recorder = LeRobotDatasetRecorder(
-        # with the absolute targets collect_data records next to the actions
-        example_obs_dict=example_recording_observation(env, agent),
-        example_action=np.zeros((7,), dtype=np.float32),
-        root_dataset_dir=Path(f"datasets/{args.dataset_name}"),
-        dataset_name=args.dataset_name,
-        fps=10,
-        use_videos=True,
-    )
-
-    # recorded actions are the same 7-dim relative EEF actions for both devices
-    collect_data(
-        env,
-        agent,
-        dataset_recorder,
-        10,
-        teleop_to_pose_converter,
-        abs_se3_to_relative_policy_action_converter,
-    )
-
-    env.close()
-    agent.close()
+        # recorded actions are the same 7-dim relative EEF actions for both devices
+        collect_data(
+            env,
+            agent,
+            dataset_recorder,
+            10,
+            teleop_to_pose_converter,
+            abs_se3_to_relative_policy_action_converter,
+        )
+    finally:
+        env.close()
+        if agent is not None:
+            agent.close()
 
 
 if __name__ == "__main__":

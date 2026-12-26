@@ -7,9 +7,9 @@ Proprioception as robot pose (euler angles) in robot base frame and gripper widt
 
 To add a station (e.g. a RealMan arm): subclass ManipulatorStation, create the robot (a PositionManipulator with
 its gripper attached) and pass it together with the camera creation functions to super().__init__. Override
-`preprocess_images` for the station's image resizing, `is_safe_pose` for extra safety checks on servo targets
-and `servo_gripper` if the gripper has a faster call than `move`. See ur3station/ur3_robot_env.py and
-ur5station/ur5_robot_env.py for examples.
+`preprocess_images` for the station's image resizing, `is_safe_pose` (servo targets) and `is_safe_approach_pose`
+(slow moves of any length) for safety checks, and `servo_gripper` if the gripper has a faster call than `move`.
+See ur3station/ur3_robot_env.py and ur5station/ur5_robot_env.py for examples.
 
 The scene camera is optional: pass `create_scene_camera=None` for a station with only a wrist camera. The
 observations then have no `scene_image` / `scene_image_original` keys and `preprocess_images` gets None for it.
@@ -79,6 +79,15 @@ class ManipulatorStation(BaseEnv):
     def is_safe_pose(self, robot_pose_se3):
         """whether a servo target pose may be executed, may also adjust the pose in place"""
         return True
+
+    def _clip_translation(self, robot_pose_se3, max_translation):
+        """clip (in place) the translation of a servo target that is too far from the current pose"""
+        current_position = self.robot.get_tcp_pose()[:3, 3]
+        translation = robot_pose_se3[:3, 3] - current_position
+        if np.linalg.norm(translation) > max_translation:
+            logger.warning("TCP pose is too far from current pose, clipping translation.")
+            direction = translation / np.linalg.norm(translation)
+            robot_pose_se3[:3, 3] = current_position + 0.5 * max_translation * direction
 
     def servo_gripper(self, width):
         """non-blocking gripper command, called at the control frequency"""
@@ -150,6 +159,10 @@ class ManipulatorStation(BaseEnv):
     def act(self, robot_pose_se3, gripper_pose, timestamp):
         duration = self._duration_until(timestamp)
         logger.debug(f"Moving robot to pose \n {robot_pose_se3} with duration {duration}")
+
+        if not (np.all(np.isfinite(robot_pose_se3)) and np.all(np.isfinite(gripper_pose))):
+            logger.error("Target pose or gripper width is not finite, not executing action.")
+            return False
 
         robot_pose_se3[:3, :3] = normalize_so3_matrix(robot_pose_se3[:3, :3])
         executed = self.is_safe_pose(robot_pose_se3)

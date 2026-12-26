@@ -261,6 +261,15 @@ read the warnings. `act()` normalises and clips `robot_pose_se3` in place, and b
 (`target_pose = new_robot_target_pose`) rather than reading back the measured pose, so a clip propagates
 into the next step's target. After a refused pose both loops continue from the measured pose instead;
 `collect_data()` does not record the refused step, `eval()` still records what the policy predicted.
+`UR3eStation` refuses unreachable poses and clips like the UR5, but has no check on z or on the gripper direction.
+
+**`eval()` asks before it moves the robot to the teleop device.** Before every teleop phase the robot moves slowly
+(moveL) to the pose of the teleop device: check the target in the terminal and press Enter there. A pose that the
+station does not allow stops the evaluation. A phone or SpaceMouse starts from the measured pose, so there is
+normally nothing to confirm. Pressing q during a rollout saves the rollout and quits without this move.
+
+**"No new frame on ... for ... s".** The camera process died or hangs. The loops stop instead of continuing on the
+last image; restart the script. Episodes that were already saved are not affected.
 
 **Recording into an existing directory continues that dataset.** `LeRobotDatasetRecorder` resumes the dataset
 (`LeRobotDataset.resume`) if `root_dataset_dir` exists and continues from `n_recorded_episodes`. In `eval()` that counter also

@@ -9,6 +9,9 @@ mirrors the `[pos(3), rot-x(3), rot-y(3), gripper]` encoding that is used for ab
 (see `ur5station/data_collection.py`).
 """
 
+import sys
+import termios
+
 import loguru
 import numpy as np
 
@@ -23,6 +26,11 @@ JOINT_ACTION_TYPES = (ActionType.ABS_JOINT, ActionType.REL_JOINT)
 # normal teleop/policy motion but catches e.g. a teleop arm that does not match the robot or a policy that
 # jumps to a different IK branch.
 DEFAULT_MAX_JOINT_DELTA = 0.2
+
+# a teleop pose within these distances of the measured pose is not approached: there is nothing to move, e.g. for the
+# phone and the SpaceMouse, which start from the measured pose.
+NEGLIGIBLE_TRANSLATION = 0.001  # m
+NEGLIGIBLE_ROTATION = 0.01  # rad
 
 
 def is_joint_action_type(action_type: ActionType) -> bool:
@@ -82,7 +90,10 @@ def joint_target_is_safe(current_joints, target_joints, max_joint_delta=DEFAULT_
     """whether the target is within `max_joint_delta` (rad, per joint) of the current joint configuration.
 
     The loops refuse to send joint targets that are not, as servoing to them would make the robot jump.
-    `max_joint_delta=None` disables the check."""
+    `max_joint_delta=None` disables the distance check. Targets that are not finite are always refused."""
+    if not np.all(np.isfinite(target_joints)):
+        logger.error(f"refusing joint target {target_joints}: it is not finite.")
+        return False
     if max_joint_delta is None:
         return True
     delta = np.max(np.abs(np.asarray(target_joints, dtype=np.float64) - np.asarray(current_joints, dtype=np.float64)))
@@ -95,15 +106,26 @@ def joint_target_is_safe(current_joints, target_joints, max_joint_delta=DEFAULT_
     return True
 
 
+def _confirm_motion(description):
+    """ask the operator to confirm a robot motion, raises if not confirmed"""
+    # drop what was typed before the question: the Enter that stopped a rollout (read by the keyboard listener) is
+    # also still in the terminal's input and would confirm the motion right away.
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        pass  # stdin is not a terminal
+    answer = input(f"{description}. Press enter to move, anything else aborts: ")
+    if answer.strip() != "":
+        raise RuntimeError("approach of the teleop device aborted by the operator")
+
+
 def confirm_joint_approach(current_joints, target_joints):
     """ask the operator to confirm a (slow) joint move, raises if not confirmed"""
     delta = np.max(np.abs(np.asarray(target_joints) - np.asarray(current_joints)))
-    answer = input(
+    _confirm_motion(
         f"about to move the robot slowly (moveJ) from {np.round(current_joints, 3)} to the teleop configuration"
-        f" {np.round(target_joints, 3)} (max joint delta {delta:.3f} rad). Press enter to move, anything else aborts: "
+        f" {np.round(target_joints, 3)} (max joint delta {delta:.3f} rad)"
     )
-    if answer.strip() != "":
-        raise RuntimeError("joint approach aborted by the operator")
 
 
 def approach_teleop_joint_configuration(env, teleop_agent, teleop_to_joints_converter, confirm=confirm_joint_approach):
@@ -118,6 +140,41 @@ def approach_teleop_joint_configuration(env, teleop_agent, teleop_to_joints_conv
     logger.debug(f"moveJ robot to teleop joint configuration {target_joints}")
     env.move_robot_to_joint_configuration(target_joints)
     logger.debug("robot moved to teleop joint configuration")
+
+
+def _pose_distance(pose, other_pose):
+    """translation (m) and rotation angle (rad) between two 4x4 poses"""
+    translation = np.linalg.norm(other_pose[:3, 3] - pose[:3, 3])
+    cos_angle = (np.trace(pose[:3, :3].T @ other_pose[:3, :3]) - 1) / 2
+    return translation, np.arccos(np.clip(cos_angle, -1, 1))
+
+
+def confirm_pose_approach(current_pose, target_pose):
+    """ask the operator to confirm a (slow) move to a TCP pose, raises if not confirmed"""
+    translation, rotation = _pose_distance(current_pose, target_pose)
+    _confirm_motion(
+        f"about to move the robot slowly (moveL) from {np.round(current_pose[:3, 3], 3)} to the teleop pose at"
+        f" {np.round(target_pose[:3, 3], 3)} ({translation:.3f} m, {np.rad2deg(rotation):.0f} degrees)"
+    )
+
+
+def approach_teleop_pose(env, teleop_agent, teleop_to_pose_converter, confirm=confirm_pose_approach):
+    """move the robot slowly (env.move_robot_to_tcp_pose, i.e. moveL) to the pose of the teleop device, so that the
+    servo loop starts without a jump. Raises if the env does not allow the pose. `confirm(current, target)` is called
+    before moving (pass None to skip the confirmation). A pose the robot is already at is not approached."""
+    current_pose = env.get_robot_pose_se3()
+    action = teleop_agent.get_action(env.get_observations())
+    target_pose, _ = teleop_to_pose_converter(current_pose, env.get_gripper_opening(), action)
+    translation, rotation = _pose_distance(current_pose, target_pose)
+    if translation <= NEGLIGIBLE_TRANSLATION and rotation <= NEGLIGIBLE_ROTATION:
+        return
+    if not env.is_safe_approach_pose(target_pose):
+        raise RuntimeError(f"the pose of the teleop device is not safe to move to: {target_pose}")
+    if confirm is not None:
+        confirm(current_pose, target_pose)
+    logger.debug(f"moveL robot to teleop pose {target_pose}")
+    env.move_robot_to_tcp_pose(target_pose)
+    logger.debug("robot moved to teleop pose")
 
 
 def abs_joints_to_policy_action(robot_joints, gripper_width, abs_joints_action, gripper_action) -> np.ndarray:

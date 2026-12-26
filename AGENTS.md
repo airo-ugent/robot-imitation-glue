@@ -58,7 +58,8 @@ robot_imitation_glue/
   preprocessing.py     action encodings, state/key/image conversions shared by collection, dataset prep, eval
   action_spaces.py     EEF vs joint action space of an env/agent pair, joint-target safety check
   station_env.py       ManipulatorStation: the shared env of the robot stations (airo-robots arm + gripper,
-                       wrist/scene camera over ipc); stations override preprocess_images/is_safe_pose/servo_gripper
+                       wrist/scene camera over ipc); stations override preprocess_images/is_safe_pose/
+                       is_safe_approach_pose/servo_gripper
   mock.py              MockEnv / MockAgent / mock_agent_to_pose_converter (no hardware)
   agents/              airo_teleop_agent (adapter + make_gello/spacemouse/phone_agent(env, ...) for any station),
                        lerobot_agent, openvla_agent, openpi_agent
@@ -149,7 +150,8 @@ continue from the measured pose, and `collect_data` does not record that step. C
   These move a robot, open cameras or grippers, or grab the keyboard. Only a human operator at the station
   runs them; prepare the command and hand it over. Importing these modules is fine (no side effects at import).
 - Do not loosen the safety checks in `UR5eStation.is_safe_pose()` (z < 0, unreachable pose, gripper pointing
-  up, `MAX_TRANSLATION` clipping) or the joint-target check (`action_spaces.joint_target_is_safe`), or add
+  up, `MAX_TRANSLATION` clipping), `UR3eStation.is_safe_pose()` (unreachable pose, `MAX_TRANSLATION` clipping), the
+  frame-age check in `ipc_camera.py` or the joint-target check (`action_spaces.joint_target_is_safe`), or add
   motion without a confirmation step (like the one before `UR5eStation` moves to `HOME_JOINTS`).
 - Keep tests and verification on CPU with mocks; do not launch GPU training or inference unasked.
 - No `git push`, PRs, dataset uploads (`upload_dataset.py`, `push_to_hub`) or other remote writes unless the
