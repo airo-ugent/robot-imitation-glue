@@ -34,10 +34,11 @@ def to_chw_float_image(image: torch.Tensor) -> torch.Tensor:
     return image
 
 
-def resize_image(image: torch.Tensor, image_size: int) -> torch.Tensor:
-    """resize a (B,3,H,W) float image tensor. Used both during training and inference to make sure the
-    preprocessing is identical."""
-    if image.shape[-2:] == (image_size, image_size):
+def resize_image(image: torch.Tensor, image_size: int | None) -> torch.Tensor:
+    """resize a (B,3,H,W) float image tensor to (image_size, image_size). Used both during training and inference
+    to make sure the preprocessing is identical. `image_size` 0 / None keeps the image as it is (its own resolution
+    and aspect ratio, e.g. a 180x320 camera image)."""
+    if not image_size or image.shape[-2:] == (image_size, image_size):
         return image
     return nn.functional.interpolate(image, size=(image_size, image_size), mode="bilinear", antialias=True)
 
@@ -152,10 +153,14 @@ def save_checkpoint(
     action_normalizer: Normalizer,
     image_size,
     crop_ratio: float = 1.0,
+    extra: dict | None = None,
 ):
-    """save the weights, the model config, the normalization statistics and the image preprocessing in one file."""
+    """save the weights, the model config, the normalization statistics and the image preprocessing in one file.
+
+    `extra`: further entries of the checkpoint dict (e.g. the DiT's `relative_actions`)."""
     torch.save(
         {
+            **(extra or {}),
             "config": policy.config,
             "image_size": image_size,
             "crop_ratio": crop_ratio,
@@ -171,7 +176,7 @@ def load_checkpoint(path, device="cpu", policy_class=BCPolicy):
     """returns (policy, proprio_normalizer, action_normalizer, image_size, crop_ratio), on the requested device.
 
     `policy_class` is constructed from the config stored in the checkpoint, so other policies with the same
-    checkpoint format (e.g. `dit_policy.DiTPolicy`) can reuse this loader."""
+    checkpoint format (e.g. `dit_policy.make_dit_policy`) can reuse this loader."""
     checkpoint = torch.load(path, map_location=device, weights_only=False)
     config = checkpoint["config"]
     policy = policy_class(**config)
