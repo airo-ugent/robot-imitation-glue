@@ -323,6 +323,7 @@ def eval(  # noqa: C901
 if __name__ == "__main__":
     """example of how to use the eval function"""
     import os
+    import shutil
 
     from robot_imitation_glue.dataset_recorder import LeRobotDatasetRecorder
     from robot_imitation_glue.mock import MockAgent, MockEnv, mock_agent_to_pose_converter
@@ -338,13 +339,14 @@ if __name__ == "__main__":
         dataset = None
     # create a dataset recorder
 
-    if os.path.exists("datasets/test_dataset"):
-        os.system("rm -rf datasets/test_dataset")
+    dataset_name = "mock_eval"  # replaced on every run
+    if os.path.exists(f"datasets/{dataset_name}"):
+        shutil.rmtree(f"datasets/{dataset_name}")
     dataset_recorder = LeRobotDatasetRecorder(
         example_obs_dict=env.get_observations(),
         example_action=np.zeros((7,), dtype=np.float32),
-        root_dataset_dir="datasets/test_dataset",
-        dataset_name="test_dataset",
+        root_dataset_dir=f"datasets/{dataset_name}",
+        dataset_name=dataset_name,
         fps=10,
         use_videos=True,
     )

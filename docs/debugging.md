@@ -182,8 +182,8 @@ For a hardware-free check of the **recorder** specifically, run
 uv run python -m robot_imitation_glue.dataset_recorder   # needs the lerobot extra
 ```
 
-which writes three synthetic episodes with images and state to `datasets/` and reads them back with
-`LeRobotDataset`. Handy to validate the feature-spec inference in `LeRobotDatasetRecorder.__init__`
+which writes three synthetic episodes with images and state to a new temporary directory and reads them back
+with `LeRobotDataset`. Handy to validate the feature-spec inference in `LeRobotDatasetRecorder.__init__`
 (0D/1D → state features, 3D → image/video features) for a new observation dict.
 
 ## 4. Dataset inspection and manipulation
@@ -197,7 +197,7 @@ use it.
 | `remove_lerobot_dataset_episode.py` | Delete bad episodes and renumber the remaining ones: `python -m robot_imitation_glue.lerobot_dataset.remove_lerobot_dataset_episode --repo-id <id> --root <dir> -e 1-5,7 -b` |
 | `add_description_lerobot_dataset.py` | Add/overwrite the language instruction (`task`) of episodes: `... --repo-id <id> --root <dir> -e 0-20 --description "pick the cube" -b` |
 | `remap_lerobot_keys.py` | Rename features to the `observation.*` keys the policies expect: `python -m robot_imitation_glue.lerobot_dataset.remap_lerobot_keys --root-dir <dir> --new-root-dir <dir> --feature-mapping '{"scene_image": "observation.images.scene_image"}'` |
-| `transform_dataset.py` | The generic building block: `transform_dataset(root_dir, new_root_dir, transform_fn, transform_features_fn, features_to_drop, episodes_to_drop)` — writes a new dataset frame by frame. Use it for anything the CLIs do not cover (see `ur5station/prepare_datasets.py` for a real example that converts rot6d EEF actions to joint actions with IK and drops a broken episode). |
+| `transform_dataset.py` | The generic building block: `transform_dataset(root_dir, new_root_dir, transform_fn, transform_features_fn, features_to_drop, episodes_to_drop)` — writes a new dataset frame by frame, replacing a dataset that already exists in `new_root_dir`. Use it for anything the CLIs do not cover (see `ur5station/prepare_datasets.py` for a real example that converts rot6d EEF actions to joint actions with IK and drops a broken episode). |
 | `relative_action_stats.py` | Before training a diffusion policy with UMI-style relative actions (`--policy.use_relative_actions=true`): replace the dataset's action stats with those of the relative action chunks the policy trains on: `python -m robot_imitation_glue.lerobot_dataset.relative_action_stats --root <dir>` (pass the policy's `--horizon`/`--n-obs-steps`/`--drop-n-last-frames` if they differ from the UR5 config). It also rewrites the per-episode stats, so later edits with the scripts above keep the relative stats; after recording more episodes into the dataset, run it again. Only `LerobotAgent` converts the policy's relative output back to absolute: lerobot's own `lerobot-eval`/`lerobot-record` would execute the relative poses as absolute targets. |
 | `upload_dataset.py` | Push a local dataset to the HF hub. |
 | `ur3station/zero_action_remover.ipynb` | Notebook that drops near-zero actions and binarises the gripper action (used for OpenVLA). |

@@ -82,3 +82,51 @@ def test_transform_can_drop_frames_and_episodes(tmp_path):
     assert new_dataset.meta.total_frames == 5
     assert [new_dataset[i]["action"].item() for i in range(5)] == [1, 2, 3, 1, 2]
     assert [int(new_dataset[i]["episode_index"]) for i in range(5)] == [0, 0, 0, 1, 1]
+
+
+def _record_dataset(root):
+    obs = {"state": np.array([0.0], dtype=np.float32)}
+    recorder = LeRobotDatasetRecorder(obs, np.zeros(1, dtype=np.float32), root, "test_dataset", fps=10)
+    for _ in range(2):
+        recorder.record_step(obs, np.zeros(1, dtype=np.float32))
+    recorder.save_episode()
+    recorder.finish_recording()
+
+
+def _transform(root, new_root):
+    return transform_dataset(root_dir=root, new_root_dir=new_root, transform_fn=lambda frame: frame, verbose=False)
+
+
+@pytest.mark.parametrize(
+    "new_root", ["datasets/original", "datasets/other/../original", "datasets", "datasets/original/new"]
+)
+def test_output_overlapping_the_original_is_refused(tmp_path, new_root):
+    original = tmp_path / "datasets" / "original"
+    _record_dataset(original)
+
+    with pytest.raises(ValueError, match="overlaps"):
+        _transform(original, tmp_path / new_root)
+
+    assert len(LeRobotDataset(repo_id="test_dataset", root=original)) == 2
+
+
+def test_only_a_previous_dataset_is_replaced(tmp_path):
+    original, output = tmp_path / "original", tmp_path / "output"
+    _record_dataset(original)
+
+    # an earlier output is replaced
+    _transform(original, output)
+    assert _transform(original, output).meta.total_frames == 2
+
+    # but not when the original cannot be loaded
+    with pytest.raises(Exception):
+        _transform(tmp_path / "typo", output)
+    assert len(LeRobotDataset(repo_id="test_dataset", root=output)) == 2
+
+    # and a directory with something else in it is never removed
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "notes.txt").write_text("keep")
+    with pytest.raises(ValueError, match="not a LeRobot dataset"):
+        _transform(original, other)
+    assert (other / "notes.txt").exists()

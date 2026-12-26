@@ -198,14 +198,14 @@ if __name__ == "__main__":
 
     example_action = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7], dtype=np.float32)
 
-    import os
+    import tempfile
 
-    # remove entire dataset directory
-    os.system("rm -rf datasets")
+    # a new temporary directory: this check must never touch recorded datasets
+    root_dataset_dir = Path(tempfile.mkdtemp(prefix="dataset_recorder_")) / "test_dataset"
     dataset_recorder = LeRobotDatasetRecorder(
         example_obs_dict=example_obs,
         example_action=example_action,
-        root_dataset_dir=Path("datasets"),
+        root_dataset_dir=root_dataset_dir,
         dataset_name="test_dataset",
         fps=30,
         use_videos=True,
@@ -220,6 +220,6 @@ if __name__ == "__main__":
     dataset_recorder.finish_recording()
     print(f"Recorded {dataset_recorder.n_recorded_episodes} episodes.")
 
-    dataset = LeRobotDataset(repo_id="test_dataset", root=Path("datasets"), episodes=[0, 1])
+    dataset = LeRobotDataset(repo_id="test_dataset", root=root_dataset_dir, episodes=[0, 1])
     print(f"Loaded {len(dataset)} steps.")
     print(dataset.meta.episodes["dataset_from_index"], dataset.meta.episodes["dataset_to_index"])

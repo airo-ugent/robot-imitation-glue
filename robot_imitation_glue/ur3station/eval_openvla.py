@@ -13,7 +13,7 @@ from robot_imitation_glue.preprocessing import (
 
 # defaults of the command line arguments: edit them here or override them on the command line.
 EVAL_SCENARIOS_DATASET_PATH = "datasets"
-EVAL_DATASET_NAME = "test_dataset"
+EVAL_DATASET_NAME = "openvla_eval"  # deleted at the start of every run
 
 if __name__ == "__main__":
     from lerobot.datasets.lerobot_dataset import LeRobotDataset

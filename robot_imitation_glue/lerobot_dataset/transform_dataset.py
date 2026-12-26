@@ -1,9 +1,23 @@
-import os
 import shutil
+from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import tqdm
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+
+def _remove_existing_output(root_dir: Path, new_root_dir: Path, verbose: bool) -> None:
+    """remove a previous dataset in new_root_dir, refuses to remove the original dataset or anything else."""
+    source, output = root_dir.resolve(), new_root_dir.resolve()
+    if source == output or source in output.parents or output in source.parents:
+        raise ValueError(f"new_root_dir {new_root_dir} overlaps with the original dataset {root_dir}.")
+    if not new_root_dir.exists():
+        return
+    if any(new_root_dir.iterdir()) and not (new_root_dir / "meta" / "info.json").exists():
+        raise ValueError(f"{new_root_dir} exists but is not a LeRobot dataset, not removing it.")
+    if verbose:
+        print(f"Removing existing directory: {new_root_dir}")
+    shutil.rmtree(new_root_dir)
 
 
 def transform_dataset(  # noqa: C901
@@ -24,7 +38,7 @@ def transform_dataset(  # noqa: C901
 
     This function creates a new LeRobot dataset by applying transformation functions
     to both the dataset features and each frame in the original dataset.
-    The original dataset remains unchanged.
+    The original dataset remains unchanged. An existing dataset in new_root_dir is replaced.
 
     Args:
         repo_id: Repository ID for the original dataset. Either repo_id or root_dir must be provided.
@@ -47,7 +61,8 @@ def transform_dataset(  # noqa: C901
         The transformed LeRobot dataset.
 
     Raises:
-        ValueError: If neither repo_id nor root_dir is provided.
+        ValueError: If neither repo_id nor root_dir is provided, if new_root_dir overlaps with the original dataset,
+            or if new_root_dir exists but is not a LeRobot dataset.
     """
     if repo_id is None and root_dir is None:
         raise ValueError("Either repo_id or root_dir must be provided.")
@@ -64,12 +79,6 @@ def transform_dataset(  # noqa: C901
         if features_to_drop:
             print(f"Features to drop: {features_to_drop}")
 
-    # Remove existing output directory if it exists
-    if os.path.exists(new_root_dir):
-        if verbose:
-            print(f"Removing existing directory: {new_root_dir}")
-        shutil.rmtree(new_root_dir)
-
     # Load the original dataset
     if verbose:
         print(f"Loading dataset from {root_dir or repo_id}")
@@ -80,6 +89,9 @@ def transform_dataset(  # noqa: C901
         episodes_to_include = sorted(set(range(n_episodes)).difference(episodes_to_drop))
         print(f"dropping specified episodes, episodes to include = {episodes_to_include}")
         dataset = LeRobotDataset(repo_id=repo_id, root=root_dir, episodes=episodes_to_include)
+
+    # only after the original dataset was loaded, so that a wrong path does not cost the previous output
+    _remove_existing_output(Path(dataset.root), Path(new_root_dir), verbose)
 
     # Get the original features
     old_features = dataset.features
