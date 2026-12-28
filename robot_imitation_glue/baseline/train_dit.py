@@ -346,7 +346,11 @@ def train(args) -> None:  # noqa: C901
             step += 1
             pbar.set_postfix(loss=f"{loss.item():.4f}")
             if run is not None:
-                window_loss, window_grad, window_n = window_loss + loss.item(), window_grad + grad_norm.item(), window_n + 1
+                window_loss, window_grad, window_n = (
+                    window_loss + loss.item(),
+                    window_grad + grad_norm.item(),
+                    window_n + 1,
+                )
                 if step % args.log_every_steps == 0:
                     lrs = scheduler.get_last_lr()
                     run.log({"train/loss": window_loss / window_n, "train/grad_norm": window_grad / window_n,
@@ -400,10 +404,14 @@ def parse_args():
     parser.add_argument(
         "--mix-ratio", type=float, default=0.5, help="with --mix-dataset-root: the fraction of samples drawn from it"
     )
-    parser.add_argument("--wandb-project", default=None, help="log training curves to this wandb project (off if unset)")
+    parser.add_argument(
+        "--wandb-project", default=None, help="log training curves to this wandb project (off if unset)"
+    )
     parser.add_argument("--wandb-entity", default=None, help="wandb entity (default: the logged-in user's)")
     parser.add_argument("--wandb-run-name", default=None, help="wandb run name (default: the output dir's name)")
-    parser.add_argument("--log-every-steps", type=int, default=50, help="wandb: average loss/grad norm over this many steps")
+    parser.add_argument(
+        "--log-every-steps", type=int, default=50, help="wandb: average loss/grad norm over this many steps"
+    )
     parser.add_argument("--state-key", type=str, default="observation.state", help="Proprioception feature key")
     parser.add_argument("--action-key", type=str, default="action", help="Action feature key")
     parser.add_argument("--output-dir", type=str, default="outputs/baseline-dit", help="Directory to save checkpoints")
