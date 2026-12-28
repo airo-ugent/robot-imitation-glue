@@ -39,7 +39,8 @@ lerobot = ["lerobot[dataset,training,diffusion]"]
 # lerobot[phone] (hebi-py, teleop) is what airo-teleop's phone device runs on
 teleop = ["airo-teleop-devices", "airo-teleop-agents", "lerobot[phone]"]
 # learned policies that run in-process (baseline policy, eval_lerobot.py)
-baseline = ["torch", "torchvision"]
+# transformers: the DINOv3 encoder of the DiT; the same range as lerobot's `transformers-dep` extra
+baseline = ["torch", "torchvision", "transformers>=5.4.0,<5.6.0"]
 # vendor SDKs for the concrete hardware of the UR3/UR5 stations
 hardware = [
     "bkstools", # also provides the `pyschunk` module

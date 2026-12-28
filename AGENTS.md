@@ -21,7 +21,7 @@ uv sync --extra lerobot --extra baseline  # or --all-extras; extras are listed b
 
 Extras (`pyproject.toml`): `airo` (airo-ipc + airo-mono packages), `lerobot` (vendored, with its dataset,
 training and diffusion extras),
-`teleop` (airo-teleop), `baseline` (torch/torchvision), `hardware` (RealSense, Schunk, Dynamixel,
+`teleop` (airo-teleop), `baseline` (torch/torchvision/transformers), `hardware` (RealSense, Schunk, Dynamixel,
 SpaceMouse, `ur-analytic-ik`), `remote-policy` (OpenVLA HTTP client). All submodule packages are editable
 path sources under `[tool.uv.sources]`. `openpi-client` is deliberately not installable here (it pins
 numpy<2); pi0 eval needs a separate env. airo-robots' hardware drivers are extras of airo-robots itself
@@ -122,7 +122,7 @@ continue from the measured pose, and `collect_data` does not record that step. C
 - **Reset agents between episodes.** `eval()` calls `policy_agent.reset()` before each rollout. Chunking
   agents (`LerobotAgent`, `DiTAgent`, `OpenPIAgent`) keep action queues; any custom loop must reset too.
 - **Pinned lerobot API (v0.6.1, dataset format v3.0).** The submodule is `airo-ugent/lerobot` (a fork of
-  huggingface/lerobot; lab changes go to its `airo/main` branch), pinned at the v0.6.1 release. Imports are
+  huggingface/lerobot; lab changes go to its `airo/main` branch), pinned at v0.6.1 plus those lab changes. Imports are
   `lerobot.datasets.lerobot_dataset`, the task is a frame key (`add_frame({..., "task": ""})`), a dataset being
   written must be `finalize()`d or it is unreadable (the recorder does so after every episode, keep that), appending to an
   existing dataset goes through `LeRobotDataset.resume`, and episode boundaries are in
