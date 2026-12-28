@@ -202,3 +202,37 @@ class ManipulatorStation(BaseEnv):
         self._wrist_camera_publisher.stop()
         if self._scene_camera_publisher is not None:
             self._scene_camera_publisher.stop()
+
+
+class TabletopStation(ManipulatorStation):
+    """a station that only executes poses above the table (z >= 0 in the robot base frame) with the gripper downwards"""
+
+    MAX_TRANSLATION = 0.15
+
+    def is_safe_pose(self, robot_pose_se3):
+        # z is checked before clipping, which could lift the target above zero. It is not checked again afterwards, so
+        # that a robot that is slightly below zero can still move up to a target that is far away.
+        if not self._is_above_zero(robot_pose_se3):
+            return False
+        self._clip_translation(robot_pose_se3, self.MAX_TRANSLATION)
+        return self._is_reachable_and_upright(robot_pose_se3)
+
+    def is_safe_approach_pose(self, robot_pose_se3):
+        return self._is_above_zero(robot_pose_se3) and self._is_reachable_and_upright(robot_pose_se3)
+
+    def _is_above_zero(self, robot_pose_se3):
+        if robot_pose_se3[2, 3] < 0.0:
+            logger.warning("Z coordinate is below zero, not executing action.")
+            return False
+        return True
+
+    def _is_reachable_and_upright(self, robot_pose_se3):
+        if not self.robot.is_tcp_pose_reachable(robot_pose_se3):
+            logger.warning("TCP pose is not reachable, not executing action.")
+            return False
+
+        # check if robot is still upright, by checking if the z-component of the z-vector is still negative.
+        if robot_pose_se3[2, 2] > 0.0:
+            logger.warning("robot gripper points upwards, not executing action.")
+            return False
+        return True

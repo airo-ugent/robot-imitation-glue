@@ -205,16 +205,18 @@ def test_station_safety_checks(monkeypatch, station):
     assert not env.is_safe_approach_pose(downward_pose(0.2, 0.2, 0.3))
 
 
-def test_ur5_refuses_below_the_table_and_upwards(monkeypatch):
-    env = make_robot_station(monkeypatch, *STATIONS[1])
+@pytest.mark.parametrize("station", STATIONS)
+def test_stations_refuse_below_the_table_and_upwards(monkeypatch, station):
+    env = make_robot_station(monkeypatch, *station)
     # far below the table: clipping alone would lift this target above zero
     for pose in (downward_pose(0.1, 0.2, -0.5), np.eye(4)):
         assert not env.is_safe_pose(pose.copy())
         assert not env.is_safe_approach_pose(pose)
 
 
-def test_ur5_can_move_up_from_below_zero(monkeypatch):
-    env = make_robot_station(monkeypatch, *STATIONS[1])
+@pytest.mark.parametrize("station", STATIONS)
+def test_stations_can_move_up_from_below_zero(monkeypatch, station):
+    env = make_robot_station(monkeypatch, *station)
     env.robot.get_tcp_pose = lambda: downward_pose(0.1, 0.2, -0.02)
     # the clipped target is still below zero, refusing it would keep the robot there
     assert env.is_safe_pose(downward_pose(0.5, 0.2, 0.01))

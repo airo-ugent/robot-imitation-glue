@@ -44,7 +44,8 @@ Both are powered using our airo-mono repo, but you can freely select a control s
 
 Both stations are a small subclass of `ManipulatorStation` ([`robot_imitation_glue/station_env.py`](robot_imitation_glue/station_env.py)),
 which works with any airo-robots `PositionManipulator` + parallel gripper and a wrist and scene camera. To add a
-station (e.g. a RealMan arm), create the robot and the camera factories in a new station file and override
+station (e.g. a RealMan arm), create the robot and the camera factories in a new station file (subclass
+`TabletopStation` from the same file for the safety checks of the UR stations) and override
 `preprocess_images`, `is_safe_pose` or `servo_gripper` where it differs. The teleop devices
 (`make_gello_agent`, `make_spacemouse_agent`, `make_phone_agent` in
 [`agents/airo_teleop_agent.py`](robot_imitation_glue/agents/airo_teleop_agent.py)) work with any station.
