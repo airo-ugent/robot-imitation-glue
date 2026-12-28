@@ -350,7 +350,7 @@ if __name__ == "__main__":
     env.reset()
     agent = MockAgent()
 
-    dataset_name = "test_dataset"
+    dataset_name = "mock_collect_data"  # replaced on every run
     root_dataset_dir = Path(f"datasets/{dataset_name}")
     if root_dataset_dir.exists():
         shutil.rmtree(root_dataset_dir)
