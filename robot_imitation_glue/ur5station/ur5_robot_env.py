@@ -21,7 +21,7 @@ from robot_imitation_glue.hardware.grippers.schunk_process import SchunkGripperP
 # the TCP offset is also needed by the offline dataset preparation (IK), so it is defined in the shared
 # preprocessing module to keep the online and offline kinematics in sync.
 from robot_imitation_glue.preprocessing import SCHUNK_TCP_OFFSET
-from robot_imitation_glue.station_env import ManipulatorStation
+from robot_imitation_glue.station_env import TabletopStation
 
 WRIST_REALSENSE_SERIAL = "817612070315"
 SCENE_ZED_SERIAL = "31733653"
@@ -46,9 +46,7 @@ class CameraFactory:
         )
 
 
-class UR5eStation(ManipulatorStation):
-    MAX_TRANSLATION = 0.15
-
+class UR5eStation(TabletopStation):
     def __init__(self):
         # set environment variable for bks gripper comm
         os.environ["BKS_HOST"] = SCHUNK_GRIPPER_HOST
@@ -68,29 +66,6 @@ class UR5eStation(ManipulatorStation):
         wrist_image_resized = cv2.resize(wrist_image, (320, 240), interpolation=cv2.INTER_CUBIC)
         scene_image_resized = cv2.resize(scene_image, (320, 240), interpolation=cv2.INTER_CUBIC)
         return wrist_image_resized, scene_image_resized
-
-    def is_safe_pose(self, robot_pose_se3):
-        if robot_pose_se3[2, 3] < 0.0:
-            logger.warning("Z coordinate is below zero, not executing action.")
-            return False
-
-        # clip the translation of targets that are too far from the current pose
-        current_position = self.robot.get_tcp_pose()[:3, 3]
-        translation = robot_pose_se3[:3, 3] - current_position
-        if np.linalg.norm(translation) > self.MAX_TRANSLATION:
-            logger.warning("TCP pose is too far from current pose, clipping translation.")
-            direction = translation / np.linalg.norm(translation)
-            robot_pose_se3[:3, 3] = current_position + 0.5 * self.MAX_TRANSLATION * direction
-
-        if not self.robot.is_tcp_pose_reachable(robot_pose_se3):
-            logger.warning("TCP pose is not reachable, not executing action.")
-            return False
-
-        # check if robot is still upright, by checking if the z-component of the z-vector is still negative.
-        if robot_pose_se3[2, 2] > 0.0:
-            logger.warning("robot gripper points upwards, not executing action.")
-            return False
-        return True
 
     def servo_gripper(self, width):
         self.gripper.servo(width)

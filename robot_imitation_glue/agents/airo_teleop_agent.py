@@ -234,6 +234,10 @@ class PhoneAgent(AiroTeleopAgent):
     airo-teleop's phone agent keeps returning the last pose commanded with the phone while "move" is released. When
     something else moved the robot in the meantime (a policy rollout in `eval_agent.eval`), that stale pose would make
     the robot move back to it, so `reset()` clears it; the next action is then the measured TCP pose.
+
+    When "move" is held during `reset()`, the phone driver would keep measuring from where "move" was pressed, so the
+    robot would move by everything the phone moved since then. Clearing its `_enabled` makes it start over from the
+    current pose of the phone, as if "move" was just pressed.
     """
 
     def reset(self):
@@ -241,6 +245,10 @@ class PhoneAgent(AiroTeleopAgent):
         for name, value in _PHONE_TARGET_STATE.items():
             if hasattr(self.teleop_agent, name):
                 setattr(self.teleop_agent, name, value)
+        # PhoneTeleopDevice -> Phone -> IOSPhone / AndroidPhone
+        phone_driver = getattr(getattr(self.teleop_device, "_phone", None), "_impl", None)
+        if phone_driver is not None:
+            phone_driver._enabled = False
 
 
 class PhoneGripperAgent(PhoneAgent):

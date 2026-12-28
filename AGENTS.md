@@ -58,7 +58,9 @@ robot_imitation_glue/
   preprocessing.py     action encodings, state/key/image conversions shared by collection, dataset prep, eval
   action_spaces.py     EEF vs joint action space of an env/agent pair, joint-target safety check
   station_env.py       ManipulatorStation: the shared env of the robot stations (airo-robots arm + gripper,
-                       wrist/scene camera over ipc); stations override preprocess_images/is_safe_pose/servo_gripper
+                       wrist/scene camera over ipc); stations override preprocess_images/is_safe_pose/
+                       is_safe_approach_pose/servo_gripper. TabletopStation: adds the safety checks of
+                       both UR stations
   mock.py              MockEnv / MockAgent / mock_agent_to_pose_converter (no hardware)
   agents/              airo_teleop_agent (adapter + make_gello/spacemouse/phone_agent(env, ...) for any station),
                        lerobot_agent, openvla_agent, openpi_agent
@@ -79,8 +81,9 @@ to `observation.*` and converts rot6d EEF actions to joint actions via IK) -> tr
 station `eval_*.py` wraps the policy in an agent and calls `eval()`, which records rollouts as a new dataset.
 
 For EEF actions both loops integrate targets: the converter receives the previous *target* pose/gripper, not
-the measured pose. `env.act()` returns `False` when the env refuses a pose (UR5 safety checks); both loops then
-continue from the measured pose, and `collect_data` does not record that step. Converters have the signatures
+the measured pose. `env.act()` returns `False` when the env refuses a pose (`TabletopStation` safety checks);
+both loops then continue from the measured pose, and `collect_data` does not record that step. Converters have
+the signatures
 `teleop_to_pose_converter(target_pose, target_gripper, action) -> (4x4 pose, gripper)` and
 `abs_pose_to_policy_action(cur_pose, cur_gripper, new_pose, new_gripper) -> action`.
 
@@ -148,9 +151,10 @@ continue from the measured pose, and `collect_data` does not record that step. C
   `__main__` of `collect_data.py` / `eval_agent.py`.
   These move a robot, open cameras or grippers, or grab the keyboard. Only a human operator at the station
   runs them; prepare the command and hand it over. Importing these modules is fine (no side effects at import).
-- Do not loosen the safety checks in `UR5eStation.is_safe_pose()` (z < 0, unreachable pose, gripper pointing
-  up, `MAX_TRANSLATION` clipping) or the joint-target check (`action_spaces.joint_target_is_safe`), or add
-  motion without a confirmation step (like the one before `UR5eStation` moves to `HOME_JOINTS`).
+- Do not loosen the safety checks of both stations in `station_env.TabletopStation` (z < 0, unreachable pose,
+  gripper pointing up, `MAX_TRANSLATION` clipping), the frame-age check in `ipc_camera.py` or the joint-target
+  check (`action_spaces.joint_target_is_safe`), or add motion without a confirmation step (like the one before
+  `UR5eStation` moves to `HOME_JOINTS`).
 - Keep tests and verification on CPU with mocks; do not launch GPU training or inference unasked.
 - No `git push`, PRs, dataset uploads (`upload_dataset.py`, `push_to_hub`) or other remote writes unless the
   user explicitly asks. Do not modify submodule contents; change the pin deliberately or not at all.

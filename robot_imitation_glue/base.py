@@ -58,6 +58,10 @@ class BaseEnv(abc.ABC):
     def move_robot_to_tcp_pose(self, pose):
         """move robot to a given SE3 tcp pose"""
 
+    def is_safe_approach_pose(self, pose) -> bool:
+        """whether `move_robot_to_tcp_pose` may move the robot to this pose, however far away it is."""
+        return True
+
     def move_robot_to_joint_configuration(self, joints):
         """move the robot slowly (moveJ) to a given joint configuration (n,), blocking.
 

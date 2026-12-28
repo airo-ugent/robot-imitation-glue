@@ -11,7 +11,7 @@ from airo_camera_toolkit.cameras.realsense.realsense import Realsense
 from airo_robots.grippers.hardware.robotiq_2f85_urcap import Robotiq2F85
 from airo_robots.manipulators.hardware.ur_rtde import URrtde
 
-from robot_imitation_glue.station_env import ManipulatorStation
+from robot_imitation_glue.station_env import TabletopStation
 
 WRIST_REALSENSE_SERIAL = "944122073290"
 # None for a station without a scene camera (it used to be "231122072220")
@@ -30,7 +30,7 @@ class CameraFactory:
         return Realsense(resolution=Realsense.RESOLUTION_480, fps=30, serial_number=SCENE_REALSENSE_SERIAL)
 
 
-class UR3eStation(ManipulatorStation):
+class UR3eStation(TabletopStation):
     def __init__(self):
         logger.info("connecting to gripper.")
         gripper = Robotiq2F85(ROBOT_IP)

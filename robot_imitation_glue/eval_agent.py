@@ -9,7 +9,9 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from robot_imitation_glue.action_spaces import (
     DEFAULT_MAX_JOINT_DELTA,
     approach_teleop_joint_configuration,
+    approach_teleop_pose,
     confirm_joint_approach,
+    confirm_pose_approach,
     is_joint_action_type,
     joint_target_is_safe,
     resolve_action_type,
@@ -82,6 +84,7 @@ def eval(  # noqa: C901
     teleop_to_joints_converter=None,
     max_joint_delta: float = DEFAULT_MAX_JOINT_DELTA,
     confirm_joint_approach=confirm_joint_approach,
+    confirm_pose_approach=confirm_pose_approach,
 ):
     """
     Evalulate a (policy) agent on a robot environment.
@@ -89,6 +92,9 @@ def eval(  # noqa: C901
     You should also specify a teleop agent which allows to move the robot arm between policy rollouts to set the initial state.
 
     Rollouts are recorded using the provided dataset recorder.
+
+    Controls: Enter starts/stops a rollout, q quits. During a rollout, q stops and saves it before quitting, without
+    moving the robot back to the teleop device.
 
     You can provide a dataset to load the initial scene image from. This is useful to evaluate the policy on a specific scene.
 
@@ -108,6 +114,8 @@ def eval(  # noqa: C901
             configuration are not sent to the robot, None disables the check
         confirm_joint_approach: (joint actions) called as confirm(current_joints, target_joints) before the robot
             is moved slowly to the teleop configuration, should raise to abort. None skips the confirmation.
+        confirm_pose_approach: (EEF actions) same, called as confirm(current_pose, target_pose) before the robot is
+            moved slowly to the teleop pose. Not called if the robot is already at that pose.
 
     The action space of the env/agent pair (env.ACTION_SPEC.action_type) determines which converters are
     used: the *_to_pose_converters with `env.act` for EEF actions, the *_to_joints_converters with
@@ -176,12 +184,10 @@ def eval(  # noqa: C901
             # first move slowly to the configuration of the teleop device
             approach_teleop_joint_configuration(env, teleop_agent, teleop_to_joints_converter, confirm_joint_approach)
         else:
-            logger.debug("moveL robot to current teleop pose")
             # first move slowly to the initial pose of the teleop device
-            action = teleop_agent.get_action(env.get_observations())
-            robot_pose, gripper_state = teleop_to_pose_converter(target_pose, target_gripper_state, action)
-            env.move_robot_to_tcp_pose(robot_pose)
-            logger.debug("robot moved to teleop pose")
+            approach_teleop_pose(env, teleop_agent, teleop_to_pose_converter, confirm_pose_approach)
+        # an Enter from before or during the approach (e.g. the one that confirmed it) must not start the policy
+        event.start_rollout = False
 
         while not state.rollout_active:
             cycle_end_time = time.time() + control_period
@@ -311,13 +317,19 @@ def eval(  # noqa: C901
             if cycle_end_time > time.time():
                 precise_wait(cycle_end_time)
 
-            if event.stop_rollout:
+            if event.stop_rollout or event.quit:
                 state.rollout_active = False
                 num_rollouts += 1
                 logger.info(f"Stop rollout {num_rollouts}")
                 recorder.save_episode()
-                event.clear()
                 logger.info(f"Saved episode {recorder.n_recorded_episodes}")
+                # not event.clear(): a q pressed while the episode was being saved also has to quit
+                event.stop_rollout = False
+                if event.quit:
+                    listener.stop()
+                    recorder.finish_recording()
+                    logger.info("Stop evaluation")
+                    return
 
 
 if __name__ == "__main__":

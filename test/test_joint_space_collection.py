@@ -372,6 +372,9 @@ def test_joint_target_is_safe():
     assert not joint_target_is_safe(np.zeros(6), np.array([0, 0, 0.3, 0, 0, 0]), max_joint_delta=0.2)
     assert not joint_target_is_safe(np.zeros(6), np.array([0, 0, -0.3, 0, 0, 0]), max_joint_delta=0.2)
     assert joint_target_is_safe(np.zeros(6), np.full(6, 10.0), max_joint_delta=None)
+    # a NaN must not hide a jump of another joint, and is never a valid target
+    for max_joint_delta in (0.2, None):
+        assert not joint_target_is_safe(np.zeros(6), np.array([np.nan, 0, 3.0, 0, 0, 0]), max_joint_delta)
 
 
 def test_joint_space_eval(monkeypatch):

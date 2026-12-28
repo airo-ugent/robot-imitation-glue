@@ -1,5 +1,6 @@
 """tests the shared station env with fake hardware, without the ipc camera stack."""
 
+import sys
 import time
 from types import SimpleNamespace
 
@@ -149,3 +150,73 @@ def test_observations_without_scene_camera(monkeypatch):
     assert "scene_image" not in obs and "scene_image_original" not in obs
     assert obs["wrist_image"].shape == (240, 320, 3)
     assert obs["state"].shape == (7,)
+
+
+def test_non_finite_targets_are_not_executed(monkeypatch):
+    env = make_station(monkeypatch)
+    pose = np.eye(4)
+    pose[0, 3] = np.nan
+
+    assert env.act(robot_pose_se3=pose, gripper_pose=0.02, timestamp=time.time()) is False
+    assert env.act(robot_pose_se3=np.eye(4), gripper_pose=np.array([np.nan]), timestamp=time.time()) is False
+    assert env.robot.servo_poses == [] and env.gripper.commands == []
+
+
+def make_robot_station(monkeypatch, module_name, class_name, reachable=True):
+    """a real station class with a fake robot, without connecting to anything"""
+    # the ZED SDK is only installed on the UR5 workstation, the checks do not need it
+    monkeypatch.setitem(sys.modules, "airo_camera_toolkit.cameras.zed.zed", SimpleNamespace(Zed=None))
+    module = pytest.importorskip(module_name, exc_type=ImportError)
+    station_class = getattr(module, class_name)
+    env = station_class.__new__(station_class)
+    env.robot = FakeRobot()  # at [0.1, 0.2, 0.3]
+    env.robot.is_tcp_pose_reachable = lambda pose: reachable
+    return env
+
+
+def downward_pose(x, y, z):
+    pose = np.diag([1.0, -1.0, -1.0, 1.0])
+    pose[:3, 3] = [x, y, z]
+    return pose
+
+
+STATIONS = [
+    ("robot_imitation_glue.ur3station.ur3_robot_env", "UR3eStation"),
+    ("robot_imitation_glue.ur5station.ur5_robot_env", "UR5eStation"),
+]
+
+
+@pytest.mark.parametrize("station", STATIONS)
+def test_station_safety_checks(monkeypatch, station):
+    env = make_robot_station(monkeypatch, *station)
+    near = downward_pose(0.2, 0.2, 0.3)
+    assert env.is_safe_pose(near)
+    np.testing.assert_allclose(near, downward_pose(0.2, 0.2, 0.3))
+
+    # a servo target that is too far away is clipped to half of MAX_TRANSLATION, a slow approach is not
+    far = downward_pose(0.6, 0.2, 0.3)
+    assert env.is_safe_approach_pose(far)
+    np.testing.assert_allclose(far, downward_pose(0.6, 0.2, 0.3))
+    assert env.is_safe_pose(far)
+    np.testing.assert_allclose(far, downward_pose(0.175, 0.2, 0.3))
+
+    env = make_robot_station(monkeypatch, *station, reachable=False)
+    assert not env.is_safe_pose(downward_pose(0.2, 0.2, 0.3))
+    assert not env.is_safe_approach_pose(downward_pose(0.2, 0.2, 0.3))
+
+
+@pytest.mark.parametrize("station", STATIONS)
+def test_stations_refuse_below_the_table_and_upwards(monkeypatch, station):
+    env = make_robot_station(monkeypatch, *station)
+    # far below the table: clipping alone would lift this target above zero
+    for pose in (downward_pose(0.1, 0.2, -0.5), np.eye(4)):
+        assert not env.is_safe_pose(pose.copy())
+        assert not env.is_safe_approach_pose(pose)
+
+
+@pytest.mark.parametrize("station", STATIONS)
+def test_stations_can_move_up_from_below_zero(monkeypatch, station):
+    env = make_robot_station(monkeypatch, *station)
+    env.robot.get_tcp_pose = lambda: downward_pose(0.1, 0.2, -0.02)
+    # the clipped target is still below zero, refusing it would keep the robot there
+    assert env.is_safe_pose(downward_pose(0.5, 0.2, 0.01))
